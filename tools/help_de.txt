@@ -1,0 +1,47 @@
+# Wichtelwurf Hilfe -> echtes Hilfefenster (tools/gen_helptext.py).
+# Zeilen: "H " Ueberschrift, "T " Text, "B " Aufzaehlung, "C " Fortsetzung
+# einer Aufzaehlung, "S " hervorgehobene Zeile, leere Zeile = Absatzende.
+S Zum Blättern in dieser Hilfe…
+B Die Bildlaufleiste rechts benutzen oder die Knöpfe Seite hoch und Seite runter unten im Fenster. Schließen oder Esc beendet die Hilfe.
+
+H WORUM GEHT ES?
+T Freche Wichtel necken ein verschneites Bergdorf. Sie schweben an Ballons
+T vorbei, sausen mit Schlitten und Ski den Hang hinunter und strecken aus
+T Verstecken die Zunge heraus. Wirf 90 Sekunden lang mit Schneebällen zurück!
+
+H BEDIENUNG
+B Klick in die Landschaft: einen Schneeball dorthin werfen. Der Ball fliegt
+C ein Drittel einer Sekunde, ziele also ein Stück vor den Wichtel.
+B Leertaste oder Klick in die Leiste unten: neue Schneebälle formen. Sechs
+C passen in den Vorrat. Währenddessen kannst du nicht werfen.
+B P: Pause und weiter. N: neues Spiel. T: Ton ein oder aus.
+
+H PUNKTE
+B Wichtel am Ballon: 10
+B Wichtel auf dem Schlitten: 15
+B Wichtel im Versteck: 20
+B Kleiner Wichtel in der Ferne, am Ballon oder auf Ski: 25
+B Eilpost-Eule: 25 Punkte Abzug. Sie arbeitet nur!
+T Ab dem fünften Treffer in Folge zählt jeder Treffer doppelt, bis ein Ball
+T danebengeht oder die Eule trifft.
+
+H EXTRAS
+B Jeder Treffer an einer Laterne zündet sie an. Leuchten alle fünf, gibt es
+C 100 Punkte.
+B Der Schneemann lüftet den Hut, wenn du ihn triffst. Beim ersten Mal in
+C jedem Spiel schenkt er dir fünf Sekunden.
+
+H MENÜS UND KNÖPFE
+B Spiel: Neues Spiel, Pause / Weiter, Schneebälle formen, Info über
+C Wichtelwurf und Verlassen (F3).
+B Optionen > Ton ein / aus: die Töne aus dem Lautsprecher.
+B Optionen > Schneefall ein / aus: ohne Flocken läuft das Spiel auf
+C langsamen Rechnern flüssiger.
+B Optionen > Bestenliste: zeigt die Titeltafel mit den fünf besten Spielen
+C und beendet ein laufendes Spiel.
+B Optionen > Bestenliste löschen: löscht alle fünf Einträge sofort.
+T Bestenliste und Einstellungen stehen in GEOWORKS\STATE\WICHTEL.SAV.
+
+H FENSTER
+T Das Fenster lässt sich vergrößern. Ab etwa 1250 mal 800 Pixeln wird das
+T Bild doppelt so groß.

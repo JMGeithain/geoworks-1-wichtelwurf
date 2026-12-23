@@ -1,0 +1,28 @@
+Wichtelwurf fuer GeoWorks 1 - Version 1.0
+=========================================
+
+Freche Wichtel necken ein verschneites Bergdorf: Sie schweben an Ballons
+vorbei, sausen mit Schlitten und Ski den Hang hinunter und strecken aus
+Verstecken die Zunge heraus. Wirf 90 Sekunden lang mit Schneebaellen!
+
+Installation
+  GeoWorks beenden, WICHTEL.GEO nach GEOWORKS\WORLD kopieren, GeoWorks
+  starten und im GeoManager "Wichtelwurf" doppelklicken.
+
+Bedienung
+  Klick             Schneeball werfen (er fliegt 1/3 Sekunde: vorhalten!)
+  Leertaste         neue Schneebaelle formen (auch: Klick in die Leiste)
+  P                 Pause / weiter
+  N                 neues Spiel
+  T                 Ton ein / aus
+  F3                Verlassen
+
+Punkte
+  Ballon 10, Schlitten 15, Versteck 20, kleine Wichtel in der Ferne 25,
+  Eilpost-Eule 25 Punkte Abzug. Ab dem fuenften Treffer in Folge doppelt.
+  Alle fuenf Laternen anzuenden: 100 Punkte.
+  Schneemann treffen: einmal je Spiel 5 Sekunden mehr.
+
+Bestenliste und Einstellungen: GEOWORKS\STATE\WICHTEL.SAV
+
+Copyright 2026 Johannes Moeller, Apache-Lizenz 2.0.

@@ -1,0 +1,20 @@
+{
+  "schema": 1,
+  "name": "wichtel",
+  "kind": "application",
+  "backend": "ensemble12",
+  "cpu": "8086",
+  "long_name": "Wichtelwurf",
+  "token": "WIWU",
+  "sources": [
+    {
+      "language": "nasm",
+      "path": "wichtel.nasm"
+    }
+  ],
+  "view": {
+    "width": 640,
+    "height": 410
+  },
+  "native_runtime_tested": true
+}

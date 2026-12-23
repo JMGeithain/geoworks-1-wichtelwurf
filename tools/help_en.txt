@@ -1,0 +1,44 @@
+# Wichtelwurf help, format as in help_de.txt
+S To move through this help…
+B Use the scroll bar at the right or the buttons Page Up and Page Down at the bottom of the window. Close or Esc closes the help.
+
+H WHAT IS IT ABOUT?
+T Cheeky gnomes tease a snowy mountain village. They float by on balloons,
+T race down the slope on sledges and skis and stick out their tongues from
+T hiding places. Throw snowballs at them for 90 seconds!
+
+H CONTROLS
+B Click into the landscape: throw a snowball there. It flies for a third of
+C a second, so aim a little ahead of the gnome.
+B Space or a click into the bar at the bottom: make new snowballs. You can
+C carry six. You cannot throw while making them.
+B P: pause and go on. N: new game. S or T: sound on or off.
+
+H SCORE
+B Gnome on a balloon: 10
+B Gnome on a sledge: 15
+B Gnome in a hiding place: 20
+B Small gnome far away, on a balloon or on skis: 25
+B Express mail owl: minus 25. She is only doing her job!
+T From the fifth hit in a row every hit counts double, until a snowball
+T misses or hits the owl.
+
+H EXTRAS
+B A snowball lights a lantern. All five lanterns together give 100 points.
+B The snowman raises his hat when you hit him. The first time in each game
+C he gives you five more seconds.
+
+H MENUS AND BUTTONS
+B Game: New Game, Pause / Go on, Make Snowballs, About Wichtelwurf and
+C Exit (F3).
+B Options > Sound on / off: the sounds of the PC speaker.
+B Options > Snowfall on / off: the game runs more smoothly on slow
+C computers without snowflakes.
+B Options > High Scores: shows the title board with the five best games and
+C ends the current game.
+B Options > Clear High Scores: clears all five entries at once.
+T High scores and settings are kept in GEOWORKS\STATE\WICHTEEN.SAV.
+
+H WINDOW
+T The window can be made larger. From about 1250 by 800 pixels on, the
+T picture is twice as large.
