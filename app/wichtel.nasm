@@ -16,10 +16,27 @@
 ; jedem Rechner gleich schnell; langsame lassen Bilder aus.
 ;
 ; Geruest (Info-Dialog, Hilfe, Menues, Tick-Nachricht) aus Sokoban 1.0.
+; Lesefuehrung durch diese Datei:
+;   1. Konstanten und das 32-Byte-Format einer Figur (slot).
+;   2. Methoden-Tabellen: So findet GEOS die Einsprungpunkte unten.
+;   3. Info-Dialog, Menues, Tastatur und Maus (Eingaben aendern nur Zustand).
+;   4. tick/step: die Spieluhr und ein Rechenschritt von 1/18,2 Sekunde.
+;   5. spawn und die h_*-Behandler: jede Figurenart bewegt sich selbst.
+;   6. Trefferpruefung, Punkte, Bonusfiguren und der PC-Lautsprecher.
+;   7. Zeichnen: render vergleicht alt/neu, compose setzt ein Teilbild im
+;      Speicher zusammen, pack macht daraus eine GEOS-4-Bit-Bitmap.
+;   8. Leiste (HUD), Tafel, Bestenliste-Datei, Tabellen und Variablen.
+; Die Bilddaten selbst stehen in art.inc/logo.inc (erzeugt, siehe dort) und
+; die Berkeley-Zeichenbreiten in berkwidth.inc; hier steht nur die Logik.
+; Koordinaten sind, wo nicht anders gesagt, Landschafts-Pixel; Positionen
+; in Figuren stehen in 1/16 Pixel, damit langsame Bewegungen weich laufen
+; und trotzdem ganzzahlig gerechnet werden kann (kein Gleitkomma).
 %include "ensemble12.inc"
 %include "lang.inc"
 %include "artdef.inc"
 %define PROCESS_CLASS 0x40
+; sitzt die 36 Pixel hohe Leiste. Ein festes Mass haelt alle Tabellen,
+; Verstecke und Bildpositionen einfach; layout skaliert nur 1x oder 2x.
 %define FONT_UI  0x0202             ; Berkeley
 %define SW   624                    ; Landschaft
 %define SH   364
@@ -28,12 +45,18 @@
 %define PY0  104
 %define PX1  472
 %define PY1  324
+; kleiner gaebe mehr GrDrawBitmap-Aufrufe. Der Block haelt erst ein Byte
+; je Pixel (O_COMP, leicht zu uebermalen) und dahinter die gepackte
+; 4-Bit-Bitmap (O_BMP, zwei Pixel je Byte, bei 2x vierfach Flaeche).
+; TRANSP ist die Farbnummer, die in Bildlaeufen "durchsichtig" bedeutet.
 %define MAXR 96                     ; groesstes Teilbild
 %define O_COMP 0                    ; ein Byte je Pixel
 %define O_BMP  MAXR*MAXR            ; Bitmap-Kopf und 4-Bit-Zeilen, bis 2fach
 %define BLKSIZE O_BMP+6+MAXR*MAXR*2
 %define TRANSP 13
 
+; Titel und Ende zeigen die Tafel, Pause friert step ein, Spiel laeuft.
+; NBALLS ist der Vorrat, FLYT die Flugdauer in Schritten (Vorhalten!).
 ; Spielzustand
 %define M_TITLE 0
 %define M_PLAY  1
@@ -43,6 +66,14 @@
 %define NBALLS  6
 %define FLYT    6                   ; Flugzeit eines Schneeballs
 
+; A_VX/A_VY das Tempo je Schritt, A_T ein frei nutzbarer Zaehler
+; (Alter, Animationsphase), A_P/A_Q zwei Merkfelder, deren Bedeutung
+; jede Art selbst festlegt (Ziel, Versteck, Bildzahl ...).
+; A_SPR/A_MIR/A_MAP beschreiben das jetzige Bild: Nummer, Spiegelung
+; und Farbtabelle (Muetzenfarbe). A_CLIP ist die Oberkante eines
+; Verstecks: Darunter wird die Figur abgeschnitten.
+; A_OSPR bis A_OH merken, was zuletzt wirklich auf dem Bildschirm
+; stand; nur so kann render alte Stellen gezielt uebermalen.
 ; Figur (slot)
 %define A_TYPE 0
 %define A_ST   1                    ; 1 lebt, 2 getroffen
@@ -66,6 +97,8 @@
 %define ASIZE  32
 %define NOSPR  0xff
 
+; T_STAT/T_TWK/T_SMOKE sind feste Deko, T_EFF/T_LABEL kurzlebige
+; Wirkungen (Spritzen, Punktezahl), der Rest ist spielbar bzw. Bonus.
 %define T_FLY   1                   ; Wichtel am Ballon
 %define T_MINI  2                   ; ... weit weg
 %define T_SLED  3
@@ -82,6 +115,10 @@
 %define T_MAN   14
 %define T_STAT  15
 
+; folge, spaetere Plaetze liegen also oben. Laternen und Schneemann
+; sitzen fest, Wichtel teilen sich fern (klein) und nah (gross),
+; Baelle, Zahlen und Schneeflocken liegen immer ueber allem.
+; Die Bereichsgroessen begrenzen zugleich, wie viele es je geben kann.
 %define S_LAN   6                   ; Plaetze von hinten nach vorn
 %define S_FAR   11
 %define S_NEAR  14
@@ -94,6 +131,8 @@
 %define NS      49
 %define SLOT(n) (slots+(n)*ASIZE)
 
+; das Schieben um 4 (Pixel <-> 1/16 Pixel) ohne CL zu zerstoeren.
+; SAR4 ist die vorzeichenrichtige Fassung fuer negative Positionen.
 %macro SHR4 1
  shr %1,1
  shr %1,1
@@ -113,6 +152,10 @@
  shl %1,1
 %endmacro
 
+; Fenster vorhanden (V_WIN), gerettetes DS:SI des Aufrufers (V_ODS/
+; V_OSI), Fenstermass (V_FW/V_FH) und Info-Zustand. Die genauen
+; Nachrichten- und Ressourcen-Nummern kommen aus ensemble12.inc bzw.
+; dem postbuild; sie sind Vorgaben des Geruests, keine Spielwerte.
 ; Prozessdaten, wie in der SDK-Vorlage / Sokoban
 %define V_WIN     0xAE
 %define V_ODS     0xC0
@@ -132,6 +175,9 @@
 %define VIS_CHUNK 0x22
 %define MSG_TICK  0x0c30
 
+; Aufrufer. VIS_ENTER rettet DS:SI und macht DS zu den Prozessdaten,
+; damit [V_...] ohne Segmentangabe trifft; vis_ret stellt es wieder her.
+; Spielvariablen liegen dagegen im Code-Segment und stehen mit [cs:...].
 %macro VIS_ENTER 0
  mov [es:V_ODS],ds
  mov [es:V_OSI],si
@@ -139,6 +185,7 @@
  pop ds
 %endmacro
 
+; Info-Dialog und die eigene Tick-Nachricht, die sich selbst nachlegt.
 G1_METHOD 0x0a01, app_open
 G1_METHOD 0x0a03, app_close
 G1_METHOD 0x0004, meta_attach
@@ -149,6 +196,9 @@ G1_METHOD 0x0c03, info_menu
 G1_METHOD 0x0c04, info_ok
 G1_METHOD MSG_TICK, tick
 G1_METHOD 0x0005, meta_detach
+; Taste, Mausklick, Schliessen und die Menuepunkte. Die Nummernfolge
+; in den dw-Zeilen muss zur Reihenfolge der Adressen darunter passen;
+; m_* sind die Menues, die uebrigen die Fensterereignisse.
 vis_class_table:
  db 'G1VISCLS'
  dw 12
@@ -159,6 +209,8 @@ vis_class_table:
  dw m_sound,m_snow,m_list,m_clear
  dw m_new,m_pause,m_reload
 
+; KCALL 489 ist dieser Weitergabe-Aufruf des Geruests (Name steht in
+; ensemble12.inc, hier nur die Nummer).
 app_open:
  push es
  pop ds
@@ -176,6 +228,7 @@ meta_detach:
  KCALL 489
  retf
 
+; das und hoert auf, statt in ein verschwindendes Fenster zu zeichnen.
 app_close:
  mov word [es:V_WIN],0
  xor cx,cx
@@ -186,6 +239,7 @@ meta_attach:
  KCALL 489
  retf
 
+; gilt das Schliessen ihm, sonst dem Spielfenster (Tick anhalten).
 view_closed:
  cmp word [V_INFO],0
  je .main
@@ -200,6 +254,7 @@ view_closed:
 
 ; ---------------------------------------------------------------- info dialog
 ; Unveraendert aus Sokoban 1.0 (BeispielApp 2.4).
+; und der Oberflaeche das Oeffnen ueberlassen.
 info_menu:
  mov word [V_INFO],1
  mov ax,0x4197                    ; MSG_GEN_INTERACTION_INITIATE
@@ -210,6 +265,7 @@ info_menu:
 info_ok:
  retf
 
+; Loslassen/Umschalt (DL-Bits) und alles andere geht an die Oberklasse.
 info_kbd:
  test dl,0x81
  jnz .pass
@@ -226,6 +282,8 @@ info_kbd:
  KCALL 489
  retf
 
+; BX/DI des Aufrufers bleiben erhalten, AX wird ueber den Handle-Aufruf
+; gerettet, weil KCALL 150 sein Ergebnis in BX liefert.
 info_ui_call:
  push bx
  push di
@@ -239,6 +297,7 @@ info_ui_call:
  pop bx
  ret
 
+; klammern, Mass bestimmen, malen, Zustand wieder freigeben.
 info_exposed:
  mov di,cx
  KCALL 211                        ; GrCreateState
@@ -249,6 +308,10 @@ info_exposed:
  KCALL 212                        ; GrDestroyState
  retf
 
+; info_paint mit einfachen Koordinaten arbeiten kann. CX/DX werden
+; zu Breite/Hoehe (einschliesslich, daher inc) und gemerkt.
+; Die Register werden um den Verschiebe-Aufruf herum gerettet, weil
+; er dieselben Register als Eingabe braucht.
 info_bounds:
  push di
  KCALL 440                        ; GrGetWinBounds
@@ -279,6 +342,9 @@ info_bounds:
  mov [V_FH],dx
  ret
 
+; Groesse 1 heisst Logo-Bild, sonst Schriftgroesse mit zentriertem
+; Text. SI laeuft durch die Tabelle, bis eine 0 das Ende markiert;
+; nach jedem Text wird bis zu seiner End-0 vorgespult.
 info_paint:
  mov al,C_DLG
  push di
@@ -339,6 +405,8 @@ info_paint:
 .d:
  ret
 
+; Breitentabelle merken (ab 12 die 12er-, sonst die 10er-Tabelle),
+; damit info_center die Textbreite ohne GEOS-Aufruf summieren kann.
 info_font:
  push di
  mov bx,bw10
@@ -359,6 +427,9 @@ info_font:
  pop di
  ret
 
+; (Zeichen unter Leerzeichen zaehlen nicht mit). Danach steht der
+; Text mittig: (Fensterbreite - Textbreite)/2, nie negativ.
+; DS wechselt kurz auf CS, weil der Text im Code-Segment liegt.
 info_center:
  push bx
  xor dx,dx
@@ -397,6 +468,7 @@ info_center:
  pop di
  ret
 
+; Erfahrungswerte ohne Ableitung; Umlaute stehen als GEOS-Zeichen.
 ; Groesse, y, Text (GEOS-Zeichen: 0x8A ae, 0x9A oe, 0x9F ue, 0xA7 sz)
 info_tab:
  db 12
@@ -454,6 +526,8 @@ info_tab:
 
 ; ---------------------------------------------------------------- Menues
 ; Sie aendern nur den Zustand; gezeichnet wird beim naechsten Tick.
+; vis_ret mit dem geretteten DS:SI zurueckkehren. Gezeichnet wird
+; erst im Tick, Menues malen nie selbst.
 m_new:
  VIS_ENTER
  call new_game
@@ -495,6 +569,7 @@ m_clear:
  mov byte [cs:full],1
  jmp vis_ret
 
+; der Leiste zeigen und die Wahl sichern (save_scores als Sprungziel).
 toggle_sound:
  xor byte [cs:soundon],1
  call sound_off
@@ -506,6 +581,7 @@ toggle_sound:
  call message
  jmp save_scores
 
+; die Tafel zeigt den Pausenhinweis, full erzwingt ein Neuzeichnen.
 toggle_pause:
  cmp byte [cs:mode],M_PLAY
  jne .n
@@ -523,6 +599,9 @@ toggle_pause:
  ret
 
 ; ---------------------------------------------------------------- Vis-Objekt
+; Spiel anlegen (Speicher, feste Figuren, Bestenliste). Danach Mass
+; und Lage bestimmen, alles malen und, falls noch nicht geschehen,
+; die Tick-Kette starten (running verhindert doppelte Ketten).
 vis_draw:
  VIS_ENTER
  mov word [V_WIN],1
@@ -554,6 +633,7 @@ vis_draw:
  call fill_rect
  jmp vis_ret
 
+; (sie loest das Neuzeichnen aus).
 vis_exposed:
  VIS_ENTER
  mov word [V_WIN],1
@@ -569,11 +649,13 @@ vis_closed:
  mov ax,0x0057
  jmp vis_super
 
+; wiederherstellen und weit zurueckkehren (retf, GEOS ruft far).
 vis_ret:
  mov si,[V_OSI]
  mov ds,[V_ODS]
  retf
 
+; dafuer ES wieder auf die Prozessdaten und DS:SI zuruecksetzen.
 vis_super:
  push ds
  pop es
@@ -584,6 +666,11 @@ vis_super:
  retf
 
 ; Tasten: DL Bit 0 = losgelassen, Bit 7 = Umschalttaste
+; (auch als Sondercode 0x8d) heisst weiter/starten, Leertaste fuellt
+; im Spiel nach und startet sonst, N/P/T sind Neu/Pause/Ton.
+; or al,0x20 macht Grossbuchstaben klein, damit beide Schreibweisen
+; gehen. Behandelte Tasten melden 0x8000 ("verbraucht"), der Rest
+; geht an die Oberklasse, damit Menue-Hotkeys weiter funktionieren.
 vis_kbd_char:
  VIS_ENTER
  cmp byte [cs:inited],0
@@ -636,6 +723,9 @@ vis_kbd_char:
  jmp vis_ret
 
 ; Klick oder Leertaste, wenn eine Tafel zu sehen ist
+; nach Spielende erst nach kurzer Sperre (overt) neu starten, damit
+; der letzte Wurf-Klick nicht gleich die naechste Runde beginnt.
+; Vom Titel aus startet der Klick sofort.
 go_on:
  mov al,[cs:mode]
  cmp al,M_PLAY
@@ -654,6 +744,9 @@ go_on:
  ret
 
 ; Linke Maustaste: werfen
+; abziehen, bei 2x halbieren). Ausserhalb wird ignoriert, ein Klick
+; in die Leiste fuellt Schneebaelle nach, sonst fliegt ein Ball.
+; Ohne fertige Lage (laid=0) oder ausserhalb des Spiels: weiter/start.
 vis_start_select:
  VIS_ENTER
  cmp byte [cs:laid],0
@@ -689,6 +782,10 @@ vis_start_select:
  jmp vis_ret
 
 ; AX, BX = Ziel in der Landschaft
+; Vorrat startet stattdessen das Nachfuellen. Ziel AX/BX wird in
+; A_P/A_Q gemerkt (die Flugbahn rechnet h_ball daraus), ein Ball aus
+; dem Vorrat abgezogen und die Leistenanzeige als veraendert markiert.
+; Ist kein Ballplatz frei, passiert einfach nichts.
 throw_ball:
  cmp word [cs:reloadt],0
  jne .r
@@ -713,6 +810,8 @@ throw_ball:
 .r:
  ret
 
+; einmal gleichzeitig; reloadt zaehlt in step herunter, je Ball
+; drei Schritte. Die Meldung erklaert die Wartezeit in der Leiste.
 start_reload:
  cmp byte [cs:mode],M_PLAY
  jne .r
@@ -727,6 +826,7 @@ start_reload:
  ret
 
 ; SI = Text (mit 0 am Ende): kurz rechts in der Leiste zeigen
+; huddirty-Bit 8 sorgt dafuer, dass die Leiste sie auch malt.
 message:
  mov [cs:msgptr],si
  mov word [cs:msgt],24
@@ -734,6 +834,8 @@ message:
  ret
 
 ; ---------------------------------------------------------------- Tick
+; legen (MF_FORCE_QUEUE). So bleibt die Schleife am Leben, ohne
+; dass GEOS blockiert; TimerSleep im Tick bremst sie.
 post_tick:
  KCALL 149                       ; GeodeGetProcessHandle -> BX
  mov ax,MSG_TICK
@@ -745,6 +847,12 @@ post_tick:
  KCALL 169                       ; ObjMessage
  ret
 
+; Sonst sagt die Differenz des BIOS-Zaehlers (18,2 Hz), wie viele
+; Spielschritte seit dem letzten Tick faellig sind: hoechstens drei,
+; damit ein langsamer Rechner Bilder auslaesst statt endlos
+; nachzuholen. Kein Schritt faellig, aber full gesetzt: nur malen.
+; In Pause laeuft der Ton weiter, die Spielwelt steht still.
+; Danach Teil- oder Vollbild malen, kurz schlafen, naechsten Tick legen.
 tick:
  push es
  pop ds
@@ -800,6 +908,13 @@ tick:
  retf
 
 ; ---------------------------------------------------------------- Spielablauf
+; (gesperrt und genullt, sonst spaeter kein Zeichnen), Zufall und
+; Spieluhr aus dem BIOS-Zaehler saeen, Bestenliste laden.
+; Dann die festen Figuren aus statics in ihre Plaetze schreiben
+; (Platz, Art, Bild, Merkfeld, x, y; Lage gleich in 1/16 Pixel)
+; und die Schneeflocken ueber die ganze Hoehe verteilen, damit es
+; vom ersten Bild an schneit statt erst von oben anzufangen.
+; Erst wenn alles steht, gilt inited=1 und der Titel erscheint.
 init_game:
  mov ax,BLKSIZE
  mov cx,0xc000
@@ -858,6 +973,7 @@ init_game:
 .r:
  ret
 
+; zurueckgesetzt, Vollbild-Malen angefordert.
 show_title:
  mov byte [cs:mode],M_TITLE
  mov byte [cs:panelon],1
@@ -868,6 +984,10 @@ show_title:
  mov byte [cs:full],1
  ret
 
+; festen Figuren (Laternen, Schneemann, Deko, Flocken) stehen lassen;
+; Logo ausblenden, alle Zaehler nullen, Laternen loeschen, Vorrat
+; und Zeit fuellen. spawnt=8 gibt eine kurze Anlaufzeit, bevor der
+; erste Wichtel kommt (Erfahrungswert).
 new_game:
  cmp byte [cs:inited],0
  je .r
@@ -914,6 +1034,11 @@ new_game:
 .r:
  ret
 
+; die fuenf Plaetze einsortieren. Die Schleife sucht den ersten
+; kleineren Wert; ab dort wird jeder Eintrag einen Platz weiter-
+; geschoben (xchg traegt den verdraengten Wert mit). place merkt
+; den Rang fuer die Tafel, 0 heisst nicht in der Liste. Null Punkte
+; kommen nie hinein. Gesichert wird nur bei einem Eintrag.
 game_over:
  mov byte [cs:mode],M_OVER
  mov byte [cs:panelon],1
@@ -962,6 +1087,14 @@ game_over:
  jmp play_sound
 
 ; 1/18 Sekunde
+; und ihren Art-Behandler (handlers-Tabelle, BX=Figur). Danach die
+; langsamen Zaehler: Meldung ablaufen lassen, Laternen-Bonuszeit
+; beenden (alle Laternen aus), Spielzeit nur im Spiel und nur bis
+; zur Rundengrenze zaehlen, Nachschub-Timer faellig werden lassen.
+; Ausserhalb des Spiels zaehlt overt (Sperre/Tafelzeit) weiter.
+; Im Spiel fuellt reloadt alle drei Schritte einen Ball nach und
+; timeleft laeuft bis game_over herunter. huddirty markiert dabei
+; genau die Leisten-Teile, die sich sichtbar geaendert haben.
 step:
  inc word [cs:clk]
  xor cx,cx
@@ -1034,6 +1167,7 @@ step:
  jnz .r
  jmp game_over
 
+; Zeiger auf die 32 Bytes der Figur im Code-Segment.
 ; ---- Hilfen fuer Figuren
 ; AL = Nummer -> BX
 slot_ptr:
@@ -1045,6 +1179,9 @@ slot_ptr:
  ret
 
 ; BX = Figur: frei machen; was auf dem Bildschirm steht, bleibt bekannt
+; lassen: render muss noch wissen, wo das alte Bild zu loeschen ist.
+; Vorgabewerte: lebt, kein Bild, keine Spiegelung, echte Farben,
+; keine Versteck-Abschneidung (A_CLIP = unterhalb der Landschaft).
 clear_slot:
  mov byte [cs:bx+A_TYPE],0
  mov byte [cs:bx+A_ST],1
@@ -1056,6 +1193,8 @@ clear_slot:
  ret
 
 ; AX = erster Platz, CX = Anzahl -> BX = freier Platz, CF = 1: keiner
+; Vorgabewerten belegen; CF=1 heisst Bereich voll, Aufrufer lassen
+; die Figur dann einfach weg statt abzustuerzen.
 free_slot:
  call slot_ptr
 .l:
@@ -1070,6 +1209,10 @@ free_slot:
  clc
  ret
 
+; fuer ein Spiel gut genug; die Konstanten sind die ueblichen Werte
+; dieser Bauart, im Code nicht weiter begruendet. Zurueck kommt ein
+; Wert 0..32767 aus den oberen Bits, weil die unteren bei dieser
+; Bauart am staerksten mustern.
 random:                              ; -> AX = 0..32767
  push dx
  mov ax,[cs:seed]
@@ -1084,6 +1227,7 @@ random:                              ; -> AX = 0..32767
  ret
 
 ; AX = Grenze -> AX = 0..Grenze-1
+; Grenzen praktisch gleichverteilt genug und spart Tabellen.
 rnd_ax:
  push dx
  push cx
@@ -1097,6 +1241,13 @@ rnd_ax:
  ret
 
 ; ---- neue Wichtel
+; (20..27 Schritte, im Rundenverlauf bis zu 12 kuerzer, damit es
+; gegen Ende lebhafter wird), dann die Art aus spawntab ziehen
+; (die Tabelle ist die Gewichtung: Ballon und Versteck haeufig,
+; Eule selten). Kleine/ferne Arten bekommen ferne Plaetze, der Rest
+; nahe. Muetzenfarbe aus vier Tabellen, Tempo mit Zufalls- und
+; Zeitanteil (spaeter schneller). Alle Zahlen hier sind Spiel-
+; balance-Erfahrungswerte, nicht aus etwas abgeleitet.
 spawn:
  mov ax,8
  call rnd_ax
@@ -1150,6 +1301,11 @@ spawn:
  je .owl
  cmp dl,T_MINI
  je .mini
+; Schritt, AX=Hoehenbereich, SI=oberste Hoehe. Ballon langsam und
+; hoch, Mini kleiner und tiefer, Eule schnell (sie soll schwer zu
+; treffen sein und bestraft Treffer). Richtung per Zufallsbit;
+; wer von rechts kommt, wird gespiegelt und startet am rechten Rand,
+; die anderen links ausserhalb, damit sie hereinfliegen statt poppen.
  mov dx,34                       ; Ballon: 2 bis 3,2 Pixel je Schritt
  mov ax,90
  mov si,4
@@ -1184,6 +1340,8 @@ spawn:
  mov word [cs:bx+A_X],SW*16
  mov byte [cs:bx+A_MIR],1
  ret
+; Ski kommt von rechts (gespiegelt, negatives Tempo). Die Hoehe
+; rechnet der Behandler aus x, darum steht hier nur Tempo und Start.
 .sled:
  add cx,84
  mov [cs:bx+A_VX],cx
@@ -1196,6 +1354,11 @@ spawn:
  mov word [cs:bx+A_X],SW*16
  mov byte [cs:bx+A_MIR],1
  ret
+; pruefen, ob dort schon einer sitzt (sonst Platz wieder freigeben).
+; Lage und Abschneidekante kommen aus spots; hinter der Schneemauer
+; (Platz 3) darf er zusaetzlich seitlich versetzt auftauchen.
+; A_VX merkt hier keine Geschwindigkeit, sondern wie lange er oben
+; bleibt: frueh laenger, spaet kuerzer (schwerer zu treffen).
 .peek:
  mov ax,5
  call rnd_ax
@@ -1244,6 +1407,7 @@ spawn:
 
 ; ---- Figuren bewegen: BX = Figur, A_T ist schon weitergezaehlt
 ; Bild AL oder AL+1, wechselt alle 4 Schritte
+; Schritte das andere Bild; AL ist das erste der beiden Bilder.
 flip:
  test byte [cs:bx+A_T],4
  jz .a
@@ -1253,6 +1417,8 @@ flip:
  ret
 
 ; x += vx; frei, wenn links oder rechts hinaus
+; ist, gibt den Platz frei und wird unsichtbar (gone). Die Raender
+; lassen Platz fuer die Bildbreite, damit nichts abrupt verschwindet.
 move_x:
  mov ax,[cs:bx+A_X]
  add ax,[cs:bx+A_VX]
@@ -1268,6 +1434,8 @@ gone:
  ret
 
 ; y = Q + Schaukeln
+; 1/16 Pixel, ganzzahlig tabelliert statt gerechnet. Das Alter,
+; halbiert und auf 16 Werte begrenzt, ist die Phase.
 bob:
  mov si,[cs:bx+A_T]
  shr si,1
@@ -1278,6 +1446,7 @@ bob:
  mov [cs:bx+A_Y],ax
  ret
 
+; er am Schirm (fall) bis zur Landehoehe DX.
 h_fly:
  cmp byte [cs:bx+A_ST],1
  jne .fall
@@ -1288,6 +1457,10 @@ h_fly:
 .fall:
  mov al,SP_FALL0
  mov dx,222*16
+; abwaerts fest 44/16 Pixel je Schritt (sanftes Schweben). Unten
+; angekommen: Platz frei und ein Schneespritzer an der Landestelle;
+; die Versaetze richten den Spritzer unter die jeweilige Figur aus
+; (Erfahrungswerte zur Bildgeometrie).
 fall:                             ; schwebt am Schirm bis auf Hoehe DX
  call flip
  mov si,[cs:bx+A_T]
@@ -1318,6 +1491,7 @@ fall:                             ; schwebt am Schirm bis auf Hoehe DX
 .r:
  ret
 
+; eigenem Fall-Bild; die Logik teilt er sich mit h_fly/fall.
 h_mini:
  cmp byte [cs:bx+A_ST],1
  jne .fall
@@ -1331,6 +1505,10 @@ h_mini:
  jmp fall
 
 ; Schlitten: faehrt die Rodelbahn hinunter; getroffen rollt er als Schneekugel
+; Rechnung x*15>>8 ist eine ganzzahlige Geradensteigung (15/256
+; Pixel je Pixel) plus Bahnhoehe am linken Rand; die Zahlen sind
+; an die gemalte Landschaft angepasst, nicht hergeleitet.
+; Getroffen rollt er als Schneekugel weiter (vier Bilder im Kreis).
 h_sled:
  mov ax,[cs:bx+A_X]
  mov dx,15
@@ -1352,6 +1530,8 @@ h_sled:
  mov [cs:bx+A_SPR],al
  jmp move_x
 
+; rechten Rand aus gemessen und steiler (23/256). Getroffen rollt
+; er etwas tiefer als die Bahn, damit die Kugel im Schnee liegt.
 h_ski:
  mov ax,SW*16
  sub ax,[cs:bx+A_X]
@@ -1376,6 +1556,10 @@ h_ski:
  jmp move_x
 
 ; Versteck: hoch, Zunge zeigen, wieder weg
+; hochkommen (5 Pixel je Schritt aus der Abschneidekante heraus),
+; oben bleiben (Dauer steht in A_VX, Zunge wechselt alle acht
+; Schritte), dann wieder abtauchen und Platz freigeben.
+; Getroffen zeigt er das Trefferbild und sinkt zurueck ins Versteck.
 h_peek:
  mov cx,[cs:bx+A_T]
  cmp byte [cs:bx+A_ST],1
@@ -1416,6 +1600,8 @@ h_peek:
  jl .r
  jmp gone
 
+; Getroffen schuettelt sie sich erst kurz seitlich, dann zieht sie
+; nach oben ab (Grundhoehe sinkt), bis sie oben draussen ist.
 h_owl:
  mov si,[cs:bx+A_T]
  cmp byte [cs:bx+A_ST],1
@@ -1445,6 +1631,7 @@ h_owl:
  ret
 
 ; Effekt: A_P = erstes Bild, A_Q = Zahl der Bilder, je 2 Schritte
+; Schritte; danach Platz frei. So laufen Spritzer und Ballon-Platzen.
 h_eff:
  mov ax,[cs:bx+A_T]
  shr ax,1
@@ -1457,6 +1644,9 @@ h_eff:
  jmp gone
 
 ; AX, CX = Ort (1/16), DL = erstes Bild, DH = Zahl. Erhaelt BX.
+; platz holen, erstes Bild und Bildzahl merken. BX des Aufrufers
+; (die getroffene Figur) bleibt erhalten; kein Platz heisst nur
+; kein Effekt, das Spiel laeuft weiter.
 effect:
  push bx
  push ax
@@ -1481,6 +1671,12 @@ effect:
  ret
 
 ; Schneeball: von unten in der Mitte im Bogen zum Ziel, wird kleiner
+; (Mitte, unten) zum Ziel A_P/A_Q; arctab hebt die Bahn in der Mitte
+; an, damit sie wie ein Bogen wirkt, und die Bilder werden kleiner,
+; weil der Ball in die Tiefe fliegt. Die Rechnung ist Ziel minus
+; Start mal Fortschritt durch FLYT, ganzzahlig mit Vorzeichen.
+; Danach steht die Bildmitte auf dem Ziel; abgezogen wird die halbe
+; Bildbreite, weil Figuren an ihrer linken oberen Ecke haengen.
 h_ball:
  mov cx,[cs:bx+A_T]
  cmp cx,FLYT
@@ -1522,6 +1718,12 @@ h_ball:
  mov [cs:bx+A_X],ax
  mov [cs:bx+A_Y],dx
  ret
+; Dann Treffer suchen, von vorn nach hinten (naechste Figur zuerst),
+; damit ein verdeckter Wichtel nicht hinter einem vorderen zaehlt.
+; BP=-2 macht die Trefferflaeche zwei Pixel groesser (gnadenreich),
+; beim Schneemann BP=4 kleiner (er ist gross und gibt Bonus), bei
+; Laternen BP=-4 groesser (kleines Ziel). Daneben setzt die Serie
+; zurueck und markiert die Leiste.
 .there:
  call gone
  mov ax,[cs:bx+A_P]
@@ -1568,6 +1770,9 @@ h_ball:
  ret
 
 ; Liegt (tgx, tgy) im Bild der Figur BX (um BP Pixel verkleinert)? CF = 0: ja
+; slot_rect liefert Lage und Mass; unsichtbar heisst kein Treffer.
+; Verglichen wird der Abstand zur linken/oberen Kante gegen die
+; veraenderte Breite/Hoehe; CF=0 bedeutet Treffer.
 inside:
  call slot_rect                  ; AX x, DX y, CX w, SI h
  jc .no
@@ -1593,6 +1798,12 @@ inside:
  stc
  ret
 
+; ihr Alter beginnt neu (Fall-/Roll-Ablauf). Eule ist die Ausnahme:
+; Serie weg, 25 Punkte Abzug (nie unter null), Minus-Zahl zeigen.
+; Sonst Treffer und Serie zaehlen, Bestserie nachfuehren, Punkte
+; nach Art aus points holen; ab fuenf in Folge zaehlen sie doppelt
+; und die aufsteigende Zahl zeigt den doppelten Wert. Ballon-Arten
+; platzen zusaetzlich mit Effekt in ihrer Muetzenfarbe.
 hit_actor:
  mov byte [cs:bx+A_ST],2
  mov word [cs:bx+A_T],0
@@ -1649,12 +1860,15 @@ hit_actor:
  mov si,snd_pop
  jmp play_sound
 
+; (Bits 1 und 8: Punktestand und Serie/Meldung).
 add_points:
  add [cs:score],cx
  or byte [cs:huddirty],9
  ret
 
 ; Zahl DL steigt beim Ziel auf. Erhaelt BX.
+; seitlich so begrenzt, dass sie ganz im Bild bleibt. BX (getroffene
+; Figur) bleibt erhalten, kein freier Platz heisst keine Zahl.
 label:
  push bx
  mov ax,S_LABEL
@@ -1694,6 +1908,8 @@ h_label:
  ret
 
 ; Schneemann: lueftet den Hut; das erste Mal gibt es 5 Sekunden dazu
+; beim ersten Mal fuenf Sekunden Zeit dazu (91 Schritte, gedeckelt
+; auf die volle Rundenzeit) samt Bonus-Zahl und -Ton.
 hit_man:
  mov word [cs:bx+A_T],0
  mov byte [cs:bx+A_ST],1
@@ -1714,6 +1930,8 @@ hit_man:
 .s:
  jmp play_sound
 
+; sonst ruhig mit gelegentlichem Blinzeln (drei von 64 Schritten
+; das zweite Bild, ueber die Spieluhr statt eigenes Alter).
 h_man:
  mov al,SP_MAN2
  cmp byte [cs:bx+A_ST],1
@@ -1733,6 +1951,8 @@ h_man:
  ret
 
 ; Laterne: ein Treffer zuendet sie an, alle fuenf geben 100 Punkte
+; alle, gibt es einmalig 100 Punkte und 54 Schritte Lauflicht;
+; waehrenddessen zaehlt ein weiterer Treffer nichts extra.
 hit_lan:
  mov si,snd_ball
  cmp word [cs:lanbonus],0
@@ -1754,6 +1974,8 @@ hit_lan:
 .s:
  jmp play_sound
 
+; Titelbild laeuft ein Lauflicht ueber die fuenf (Phase aus der
+; Spieluhr plus eigener Platznummer A_P), auf dem Titel langsamer.
 h_lan:
  mov al,[cs:bx+A_ST]
  mov cx,[cs:clk]
@@ -1773,6 +1995,9 @@ h_lan:
  mov [cs:bx+A_SPR],al
  ret
 
+; Viertel der Schaukelkurve plus Grunddrift; unten angekommen
+; startet sie oben neu. Ist Schneefall aus, wird sie unsichtbar,
+; bleibt aber als Platz bestehen (sofort wieder da beim Einschalten).
 h_flake:
  mov al,NOSPR
  cmp byte [cs:snowon],0
@@ -1797,6 +2022,8 @@ h_flake:
  mov [cs:bx+A_SPR],al
  ret
 
+; groessere fallen schneller (Tempo waechst mit der Groesse) und
+; die Seitendrift liegt leicht nach rechts versetzt (-3..9).
 new_flake:
  mov ax,SW
  call rnd_ax
@@ -1818,6 +2045,7 @@ new_flake:
  mov [cs:bx+A_VX],ax
  ret
 
+; eigener Phase A_P, damit die Sterne nicht gleichzeitig blinken.
 h_twk:
  mov si,[cs:clk]
  shr si,1
@@ -1831,6 +2059,7 @@ h_twk:
  mov [cs:bx+A_SPR],al
  ret
 
+; Spieluhr und Platz; h_stat darunter tut nichts (feste Deko).
 h_smoke:
  mov ax,[cs:clk]
  SHR4 ax
@@ -1845,6 +2074,8 @@ h_stat:
 
 ; ---------------------------------------------------------------- Ton
 ; SI = Folge aus (Teiler, Schritte), 0 = Ende
+; Schrittzaehler nullen; abgespielt wird in sound_step je Tick,
+; damit nichts blockiert. Ein neuer Ton ersetzt den laufenden.
 play_sound:
  cmp byte [cs:soundon],0
  je .r
@@ -1853,6 +2084,10 @@ play_sound:
 .r:
  ret
 
+; zaehlen. Sonst naechstes Paar (Teiler, Dauer) holen; Teiler 0 ist
+; das Ende. Der Teiler geht an den Zeitgeber-Kanal 2 (0xb6, dann
+; tiefes und hohes Byte an 0x42), und Port 0x61 schaltet den
+; Lautsprecher zu. beeping merkt, ob er gerade an ist.
 sound_step:
  cmp word [cs:sndptr],0
  je .r
@@ -1881,6 +2116,7 @@ sound_step:
 .r:
  ret
 
+; er von hier eingeschaltet wurde (Bits 0/1 an Port 0x61 loeschen).
 sound_off:
  mov word [cs:sndptr],0
  cmp byte [cs:beeping],0
@@ -1894,6 +2130,9 @@ sound_off:
 
 ; ---------------------------------------------------------------- Zeichnen
 ; GState ausserhalb von MSG_VIS_DRAW; CF = 1: kein Fenster
+; Das Vis-Objekt erzeugt ihn auf Anfrage (Nachricht 0x2063, Nummer
+; aus dem Geruest). Ergebnis 0 heisst kein Fenster, CF=1.
+; SI/BP des Aufrufers bleiben erhalten.
 begin_direct:
  push si
  push bp
@@ -1914,6 +2153,8 @@ begin_direct:
  stc
  ret
 
+; DS:SI des Aufrufers wird gerettet, weil begin_direct/win_bounds
+; sie veraendern; gs_restore stellt sie am Ende wieder her.
 gs_begin:
  cmp word [V_WIN],0
  je .no
@@ -1945,6 +2186,7 @@ gs_restore:
  ret
 
 ; DI = GState: Ursprung des Fensters auf 0,0; Groesse -> vw, vh
+; verschieben, Breite/Hoehe in vw/vh merken, Zustand in gstate.
 win_bounds:
  mov [cs:gstate],di
  push di
@@ -1977,6 +2219,10 @@ win_bounds:
  ret
 
 ; einfach oder doppelt gross, in der Mitte des Fensters
+; beiden Richtungen zweimal ins Fenster passen, sonst einfach.
+; Dann zentrieren; ist das Fenster zu niedrig, bleibt oy0 negativ
+; und der Himmel wird oben abgeschnitten statt die Leiste zu
+; verlieren. laid meldet: Lage ist gueltig, Klicks zaehlen.
 layout:
  mov word [cs:scale],1
  mov cx,SW
@@ -2005,6 +2251,11 @@ layout:
  mov byte [cs:laid],1
  ret
 
+; der Randfarbe fuellen (nur die vorhandenen), dann alle Figuren
+; als "so gezeichnet" merken, die ganze Landschaft als ein Rechteck
+; zusammensetzen, Leiste komplett und ggf. die Tafel darueber.
+; Das ist der langsame Weg fuer Start, Groessenaenderung und Tafel;
+; im Spiel malt render nur die Veraenderungen.
 paint_all:
  mov byte [cs:full],0
  ; Rand
@@ -2066,6 +2317,9 @@ paint_all:
  ret
 
 ; BX = Figur -> AX = x, DX = y, CX = Breite, SI = Hoehe; CF = 1: unsichtbar
+; art.inc, Lage aus 1/16 Pixel in ganze Pixel (vorzeichenrichtig).
+; A_CLIP schneidet unten ab (Versteck): Bleibt keine Hoehe uebrig
+; oder gibt es kein Bild, meldet CF=1 unsichtbar.
 slot_rect:
  mov al,[cs:bx+A_SPR]
  cmp al,NOSPR
@@ -2097,6 +2351,8 @@ slot_rect:
  ret
 
 ; Figur BX: ihr jetziges Aussehen als gezeichnet merken
+; und Spiegelung in einem Wort). Unsichtbar wird als Breite 0
+; gemerkt, damit render "war weg" von "war da" unterscheiden kann.
 remember:
  call slot_rect
  jnc .v
@@ -2111,6 +2367,14 @@ remember:
  ret
 
 ; Alle Figuren, die sich geaendert haben, neu zeichnen
+; das jetzige Rechteck/Bild mit dem gemerkten Stand. Gleich heisst
+; nichts tun. Neu erschienen oder verschwunden: nur diese Stelle
+; zusammensetzen. Bewegt: bei kleinem Abstand ein gemeinsames
+; Rechteck ueber alt und neu, bei grossem Sprung beide Stellen
+; einzeln (sonst wuerde eine riesige Flaeche neu gemalt). Die
+; 40/80-Pixel-Grenze ist ein Erfahrungswert gegenueber MAXR.
+; Wichtig: remember vor dem Malen, aber die alten Koordinaten
+; vorher auf dem Stapel sichern, weil remember sie ueberschreibt.
 render:
  mov bx,slots
 .l:
@@ -2219,6 +2483,7 @@ remember_only:
  jmp remember
 
 ; Gemerktes Rechteck der Figur BX zeichnen
+; verschwindet ihr altes Bild unter Landschaft und Nachbarn.
 draw_old:
  mov ax,[cs:bx+A_OX]
  mov cx,ax
@@ -2230,6 +2495,10 @@ draw_old:
 
 ; AX, BX, CX, DX = links, oben, rechts, unten (ausschliesslich) in der
 ; Landschaft: zuschneiden, die Tafel aussparen, zeichnen
+; runden (die 4-Bit-Packung und das Landschaftsformat arbeiten
+; paarweise) und die Tafel aussparen: Was ueber, unter, links oder
+; rechts von ihr liegt, wird als eigene Streifen gemalt, der Rest
+; bleibt der Tafel. Ohne Tafel geht es direkt an tiles.
 draw_rect:
  or ax,ax
  jns .c1
@@ -2307,6 +2576,9 @@ draw_rect:
  ret
 
 ; in Stuecken von hoechstens MAXR x MAXR
+; zeilenweise von oben links; jede Kachel setzt compose zusammen.
+; Die Grenzen stehen in Variablen, weil compose fast alle Register
+; braucht und die Schleife sie sonst verlieren wuerde.
 tiles:
  mov [cs:tl0],ax
  mov [cs:reg_y],bx
@@ -2342,6 +2614,10 @@ tiles:
  ret
 
 ; Ausschnitt reg_x, reg_y, cw x chh zusammensetzen und zeichnen
+; jede sichtbare Figur in Platzreihenfolge darueber (hinten nach
+; vorn), dann zu 4 Bit packen und mit einem GrDrawBitmap ausgeben.
+; Weil nie direkt auf den Bildschirm gemalt und geloescht wird,
+; flackert nichts. ES zeigt dabei auf den Speicherblock.
 compose:
  push es
  mov es,[cs:gseg]
@@ -2358,6 +2634,7 @@ compose:
  jb .l
  call pack
  pop es
+; Speicherblock, SI auf den Bitmap-Kopf; DI ist der Grafikzustand.
 blit:
  mov ax,[cs:reg_x]
  mov bx,[cs:reg_y]
@@ -2375,6 +2652,7 @@ blit:
  ret
 
 ; AX, BX: Spielfeld -> Fenster
+; zentrierten Ursprung addieren. Rueckweg steht in vis_start_select.
 to_screen:
  cmp word [cs:scale],1
  je .s
@@ -2386,6 +2664,13 @@ to_screen:
  ret
 
 ; Landschaft in O_COMP auspacken (Format: tools/make_art.py)
+; Jede Zeile ist eine Folge von Laeufen (Laenge, Farbpaar fuer
+; gerade/ungerade x). Zwei Sprungmarken je Zeile erlauben, bei
+; x=208 oder 416 einzusteigen statt jeden Lauf von links zu lesen;
+; danach werden Laeufe bis zum Ausschnitt uebersprungen und die
+; ueberlappenden als Wortfuellung geschrieben (zwei Pixel je Wort,
+; Farbpaar bei ungeradem Start getauscht, Rest als einzelnes Byte).
+; BP zaehlt die Zeilen, rowp laeuft durch die Zeilenzeiger.
 put_bg:
  mov ax,[cs:reg_x]
  add ax,[cs:cw]
@@ -2460,6 +2745,16 @@ put_bg:
  ret
 
 ; Figur BX in O_COMP, auf den Ausschnitt zugeschnitten. ES = Speicherblock
+; Erst Lage relativ zur Kachel pruefen (ganz draussen: fertig).
+; Dann Bildzeile fuer Zeile: Jede Zeile ist eine Laufliste, ein Byte
+; je Lauf (untere Haelfte Laenge-1, obere Haelfte Farbe). Zeilen
+; ueber der Kachel werden nur uebersprungen. Durchsichtige Laeufe
+; (TRANSP) lassen den Untergrund stehen, andere Farben laufen durch
+; die Farbtabelle der Figur (Muetzenfarbe). Bei Spiegelung wird die
+; Laufposition von rechts gemessen. Links/rechts wird der Lauf auf
+; die Kachelbreite begrenzt, geschrieben wird mit rep stosb.
+; Alle Schleifenwerte stehen in Variablen, weil die Register fuer
+; die innere Lauf-Schleife gebraucht werden.
 put_slot:
  call slot_rect
  jc .no
@@ -2559,6 +2854,11 @@ put_slot:
  ret
 
 ; O_COMP -> 4-Bit-Bitmap bei O_BMP, ein- oder zweifach
+; Breite/Hoehe (bei 2x verdoppelt) und Formatwort, dann je zwei
+; Pixel ein Byte (erstes Pixel in der oberen Haelfte). Bei 2x wird
+; jedes Pixel verdoppelt (beide Haelften gleich) und die fertige
+; Zeile noch einmal kopiert: doppelt breit und doppelt hoch ohne
+; eigene Skalier-Logik. DS zeigt dabei auf den Speicherblock.
 pack:
  push ds
  push bp
@@ -2617,6 +2917,10 @@ pack:
  ret
 
 ; Bild AL einzeln auf Farbe AH bei CX, DX (Spielfeld, auch Leiste und Tafel)
+; Schein-Figur tmpslot traegt Bild und Lage, die Kachel wird erst
+; mit der Grundfarbe gefuellt, dann kommt das Bild darueber, dann
+; packen und ausgeben wie eine normale Kachel. So teilen sich
+; Symbole denselben Weg wie Spielfiguren, ohne Platz zu belegen.
 icon:
  mov bx,tmpslot
  mov [cs:bx+A_SPR],al
@@ -2645,6 +2949,9 @@ icon:
  pop es
  jmp blit
 
+; erhalten; die Nummern stehen jeweils als Kommentar am KCALL.
+; box rechnet ein Landschafts-Rechteck in Fenster-Koordinaten um
+; (beide Ecken ueber to_screen, Stapel haelt die Zwischenschritte).
 ; ---- GEOS-Aufrufe, die DI (GState) erhalten
 set_area:
  push di
@@ -2690,6 +2997,8 @@ box:
  jmp fill_rect
 
 ; Berkeley 12 (doppelt: 24)
+; Alle Leisten- und Tafeltexte benutzen diese eine Groesse, darum
+; genuegt eine Breitentabelle (bw12) zum Zentrieren.
 font12:
  mov ax,12
  mul word [cs:scale]
@@ -2708,6 +3017,7 @@ font12:
  ret
 
 ; buf bei AX, BX (Spielfeld)
+; Laenge steht in blen, DS wechselt kurz auf CS (Puffer liegt dort).
 text:
  call to_screen
 text_abs:
@@ -2724,6 +3034,8 @@ text_abs:
  ret
 
 ; buf in der Mitte der Tafel, BX = y in der Tafel
+; summieren, bei 2x verdoppeln, halbe Breite vom Mittelpunkt
+; abziehen und zeichnen. Wie info_center, aber fuer die Tafel.
 center:
  add bx,PY0
  mov ax,(PX0+PX1)/2
@@ -2755,6 +3067,8 @@ center_at:
  sub ax,cx
  jmp text_abs
 
+; Zahl), dann in einem Zug gezeichnet; so braucht kein Aufrufer
+; eigene Puffer oder Laengen zu verwalten.
 ; ---- Textpuffer
 buf_reset:
  mov word [cs:blen],0
@@ -2771,6 +3085,8 @@ buf_z:
  jmp buf_z
 .r:
  ret
+; den Stapel legen (sie entstehen rueckwaerts) und dann in richtiger
+; Reihenfolge als Ziffern ausgeben. Null ergibt eine "0".
 buf_num:
  xor cx,cx
  mov bx,10
@@ -2793,6 +3109,9 @@ buf_new:                          ; leeren und Text SI hinein
  call buf_reset
  jmp buf_z
 
+; spart bei jedem Tick fast die ganze Leiste. BOX ist die Kurzform
+; fuer ein farbiges Rechteck in Landschafts-Koordinaten.
+; Alle Positionen und Farben hier sind Gestaltungs-Erfahrungswerte.
 ; ---------------------------------------------------------------- Leiste
 ; huddirty: 1 Punkte, 2 Zeit, 4 Schneebaelle, 8 Serie/Mitteilung, 0x80 alles
 %define HB 1                      ; dunkelblau
@@ -2805,6 +3124,12 @@ buf_new:                          ; leeren und Text SI hinein
  call box
 %endmacro
 
+; und der leere Zeitbalken-Rahmen. Dann die gemeldeten Teile:
+; Punktestand (Feld erst loeschen, sonst bleiben alte Ziffern),
+; Zeitbalken (Breite proportional zur Restzeit, nur bei Aenderung
+; neu, Farbe gruen/gelb/rot nach Rest), Schneeball-Vorrat als
+; Bildchen oder leerer Punkt und rechts Serie bzw. Kurzmeldung.
+; Am Ende huddirty loeschen: alles Gemeldete ist gemalt.
 paint_hud:
  cmp byte [cs:huddirty],0
  jne .do
@@ -2970,6 +3295,9 @@ paint_hud:
  call center
 %endmacro
 
+; Schneehaube), dann je nach Zustand Pause, Spielende oder Titel.
+; Der Titel zeigt vier Beispiel-Figuren mit ihren Punkten aus der
+; icons-Tabelle, die Anleitung und die Bestenliste.
 paint_panel:
  ; Holzschild mit Schneehaube
  BOX PX0,PY0,PX1,PY1,0
@@ -3039,6 +3367,8 @@ paint_panel:
  ret
 
 ; die fuenf besten Punktzahlen, beste zuerst
+; Nullen am Ende weglassen und den letzten Abstand wieder kuerzen.
+; Ganz leer steht dort der "niemand"-Text.
 score_list:
  mov al,15
  call set_text_color
@@ -3069,6 +3399,8 @@ score_list:
  mov bx,169
  jmp center
 
+; die Punktzahl erreicht), Punkte, Trefferquote in Worten, beste
+; Serie, ggf. Rekord/Platz und wieder die Bestenliste.
 panel_over:
  LINE12 16,14,t_over
  ; Rang nach Punkten
@@ -3142,6 +3474,9 @@ panel_over:
 ; ---------------------------------------------------------------- Datei
 ; STATE\WICHTEL.SAV: 'WW', fuenf Punktzahlen, Schneefall, Ton
 %define SAVELEN 14
+; die beiden KCALL-Nummern sind die Datei-Aufrufe des Geruests.
+; Fehler werden hier nicht ausgewertet: load/save pruefen ihre
+; eigenen Aufrufe und lassen die Werte sonst einfach stehen.
 goto_state:
  mov ax,0
  KCALL 76
@@ -3150,6 +3485,10 @@ goto_state:
  KCALL 51                        ; FileSetCurrentPath
  ret
 
+; lesen, schliessen und nur bei Kennung 'WW' uebernehmen (fuenf
+; Punktzahlen, Schneefall, Ton; je nur Bit 0). Fehlt die Datei
+; oder stimmt die Kennung nicht, bleiben die Vorgabewerte.
+; DS zeigt waehrenddessen auf CS, weil Puffer und Werte dort liegen.
 load_scores:
  push ds
  push cs
@@ -3189,6 +3528,9 @@ load_scores:
  pop ds
  ret
 
+; fuellen und die Datei neu anlegen/ueberschreiben. Schlaegt das
+; anlegen fehl, bleibt es beim alten Stand; das Spiel haengt nicht
+; an der Datei.
 save_scores:
  push ds
  push cs
@@ -3226,6 +3568,12 @@ save_scores:
  pop ds
  ret
 
+; Umlaute als GEOS-Zeichen in den Bytes. Darunter die Spieltabellen:
+; handlers (Art -> Behandler), spawntab (Nachschub-Gewichtung),
+; points/plab (Punkte und Zahlenbilder, einfach und doppelt),
+; spots (Verstecke), bobtab/arctab (Bewegungskurven), wings/twktab
+; (Bildfolgen), maps (vier Muetzen-Farbtabellen) und statics (feste
+; Figuren). Punkte, Schwellen und Gewichte sind Balance-Werte.
 ; ---------------------------------------------------------------- Daten
 statedir: db 'STATE',0
 %ifdef LANG_EN
@@ -3351,6 +3699,8 @@ statics:
  ST S_LOGO+1,T_STAT,SP_LOGO1,0, 312,16
  db NOSPR
 
+; Frequenz in den Zeitgeber-Teiler um, dw 0 beendet jede Folge.
+; Die Melodien selbst sind Gestaltungs-Erfahrungswerte.
 ; Toene: Teiler 1193182/f, Schritte zu 1/18 s
 %macro TON 2
  dw 1193182/%1
@@ -3394,10 +3744,17 @@ snd_record: TON 784,2
  TON 1568,6
  dw 0
 
+; ist gleichgueltig, weil alles ueber Marken angesprochen wird.
 %include "art.inc"
 %include "berkwidth.inc"
 %include "logo.inc"
 
+; running, panelon, full), Einstellungen, Spielzaehler, Fensterlage
+; und die Kratzwerte der Zeichen-Schleifen (reg_*, cw/chh, sx/sy
+; und Freunde), die Register ueber Aufrufe hinweg ersetzen.
+; slots ist das Figurenfeld; tmpslot die Schein-Figur fuer icon,
+; mit Farbtabelle identity und grosser Abschneidehoehe vorbelegt.
+; Die Anfangswerte sind der Titel-Zustand vor dem ersten Tick.
 ; ---------------------------------------------------------------- Variablen
 var_start:
 inited:   db 0
